@@ -4,6 +4,10 @@
 #include <IRsend.h>
 #include <Botao.h>
 #include <LiquidCrystal_I2C.h>
+#include <DHTesp.h>
+
+LiquidCrystal_I2C lcd (0x27, 20, 4);
+DHTesp dhtSensor;
 
 LiquidCrystal_I2C lcd (0x27, 20, 4);
 
@@ -18,6 +22,12 @@ const int pinoBotaoTempUp = 4;
 const int pinoBotaoTempDown = 15;
 
 const int pinLedInfra = 7;
+const int pinSensorDHT; //! COLOCAR NUMERO DO PIN
+
+const int pinLedVermelho = 5;
+const int pinLedVerde = 6;
+bool estadoLedVerde = LOW;
+bool estadoLedVermelho = LOW;
 
 const int pinLedVermelho = 5;
 const int pinLedVerde = 6;
@@ -36,6 +46,8 @@ void setup() {
 
   pinMode(pinLedVermelho, OUTPUT);
   pinMode(pinLedVerde, OUTPUT);
+
+  dhtSensor.setup(pinSensorDHT, DHTesp::DHT22);
   
   lcd.init();
   lcd.backlight();
@@ -52,7 +64,6 @@ void loop()
   if (millis() > tempoInicialPiscarLedVerde + intervaloParaPiscarLedVerde)
   {
     // if (NÃO CONECTADO)
-      estadoLedVerde = !estadoLedVerde;
     //{
       estadoLedVerde = !estadoLedVerde;
       lcd.clear();
@@ -63,11 +74,24 @@ void loop()
       // estadoLedVerde = LOW;
 
     estadoLedVermelho = LOW;
-    digitalWrite(pinLedVermelho, estadoLedVermelho);
-    
+    digitalWrite(pinLedVermelho, estadoLedVermelho);    
 
     digitalWrite(pinLedVerde, estadoLedVerde);
     tempoInicialPiscarLedVerde = millis();
+  }
+  
+  static unsigned long tempoInicialLeituraSensor = 0;
+  const int tempoEntreLeituraSensor = 2000;
+
+  if (millis() > tempoInicialLeituraSensor + tempoEntreLeituraSensor)
+  {
+    TempAndHumidity dataTempUmid = dhtSensor.getTempAndHumidity();
+
+    if (dhtSensor.getStatus() != DHTesp::ERROR_NONE) {
+      Serial.printf("Erro na leitura: %s\n\r", dhtSensor.getStatusString());
+    } else {
+      Serial.printf("Temperatura: %.1f °C | Umidade: %.1f %%", dataTempUmid.temperature, dataTempUmid.humidity);
+    }
   }
 }
 
