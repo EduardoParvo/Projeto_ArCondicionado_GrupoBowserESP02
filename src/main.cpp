@@ -10,6 +10,9 @@ LiquidCrystal_I2C lcd (0x27, 20, 4);
 void aoConectarWiFi ();
 void aoDesconectarWiFi ();
 
+void aoConectarWiFi ();
+void aoDesconectarWiFi ();
+
 const int pinoBotaoPower = 5;
 const int pinoBotaoTempUp = 4;
 const int pinoBotaoTempDown = 15;
@@ -33,7 +36,7 @@ void setup() {
 
   pinMode(pinLedVermelho, OUTPUT);
   pinMode(pinLedVerde, OUTPUT);
-
+  
   lcd.init();
   lcd.backlight();
 }
@@ -49,6 +52,7 @@ void loop()
   if (millis() > tempoInicialPiscarLedVerde + intervaloParaPiscarLedVerde)
   {
     // if (NÃO CONECTADO)
+      estadoLedVerde = !estadoLedVerde;
     //{
       estadoLedVerde = !estadoLedVerde;
       lcd.clear();
@@ -60,6 +64,7 @@ void loop()
 
     estadoLedVermelho = LOW;
     digitalWrite(pinLedVermelho, estadoLedVermelho);
+    
 
     digitalWrite(pinLedVerde, estadoLedVerde);
     tempoInicialPiscarLedVerde = millis();
