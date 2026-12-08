@@ -66,6 +66,7 @@ void aoDesconectarWiFi ();
 void aoConectarWiFi ();
 void aoDesconectarWiFi ();
 
+const int pinoBotaoPower = 0;//TODO DEFINIR PINO BOTAO POWER
 const int pinoBotaoTempUp = 4;
 const int pinoBotaoTempDown = 15;
 
