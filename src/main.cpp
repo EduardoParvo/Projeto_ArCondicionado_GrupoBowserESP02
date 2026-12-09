@@ -12,9 +12,13 @@
 void iniciarConexao();
 void aoConectarWiFi();
 void aoDesconectarWiFi();
+void aoConectarMQTT();
+void aoDesconectarMQTT();
+void aoReceberMensagemMQTT(const char *topico, const String &mensagem);
 void LigarEDesligar();
 void AumentarTemperatura();
 void DiminuirTemperatura();
+void AjustarTemperatura(int passo);
 
 //! ======================================================= PORTAL =======================================================
 #define NOME_PORTAL "Portal_Bowser"        //? Nome da rede para configurar o WiFi
@@ -56,20 +60,24 @@ ConfigTopicos topicos = {TOPICO_PUB, 2, TOPICO_SUB, 1};
 const int PINO_BOOT = 0;
 const uint32_t TEMPO_BOTAO_ABRIR_PORTAL_MS = 3000; //? Quando o botao for apertado por 3s abre o portal
 
-void aoConectarWiFi ();
-void aoDesconectarWiFi ();
-
-const int pinoBotaoPower = 15;//TODO DEFINIR PINO BOTAO POWER
+const int pinoBotaoPower = 15;
 const int pinoBotaoTempUp = 16;
 const int pinoBotaoTempDown = 17;
 
 const int pinLedInfra = 4;
-const int pinSensorDHT = 13; //! COLOCAR NUMERO DO PIN
+const int pinSensorDHT = 13;
 
+//! CONFIRMAR: em ESP32 classico os GPIO 6 a 11 sao da flash e nao podem ser usados.
 const int pinLedVermelho = 5;
 const int pinLedVerde = 6;
+
+//! ====================================================== ESTADO GLOBAL ==================================================
 bool estadoLedVerde = LOW;
 bool estadoLedVermelho = LOW;
+bool wifiConectado = false;       //? true enquanto o WiFi esta conectado (atualizado pelos callbacks)
+
+bool estadoPower = false;         //? true = ar ligado, false = ar desligado
+int ultimaTemperaturaSalva = 23;  //? so o valor padrao; o valor real e lido da flash no setup()
 
 //! ====================================================== CONFIG OBJETO(S) AR ====================================================
 IRFujitsuAC ar(pinLedInfra);
@@ -83,147 +91,212 @@ Botao botaoDiminuir(pinoBotaoTempDown);
 Preferences preferences;
 
 //! ======================================================= CONFIG OBJETO LCD ===================================================
-LiquidCrystal_I2C lcd (0x27, 20, 4);
+LiquidCrystal_I2C lcd(0x27, 20, 4);
 
 //! ======================================================= CONFIG OBJETO DHT22 =================================================
 DHTesp dhtSensor;
 
-int ultimaTemperaturaSalva = preferences.getInt("ultimaTemperatura", 23);
-
 void setup()
 {
+  Serial.begin(115200); //? primeiro de tudo, para ver as mensagens dos proximos passos
+
+  //? Abre a memoria ANTES de ler qualquer valor dela
+  preferences.begin("ar", false);
+  estadoPower = preferences.getBool("power", false);
+  ultimaTemperaturaSalva = preferences.getInt("ultimaTemperatura", 23);
+  ultimaTemperaturaSalva = constrain(ultimaTemperaturaSalva, kFujitsuAcMinTemp, kFujitsuAcMaxTemp);
+  Serial.printf("Estado salvo: %s | Temperatura salva: %d\n", estadoPower ? "ligado" : "desligado", ultimaTemperaturaSalva);
+
+  //? Hardware basico pronto ANTES da conexao (os callbacks do WiFi usam LED e LCD)
+  pinMode(pinLedVermelho, OUTPUT);
+  pinMode(pinLedVerde, OUTPUT);
+  lcd.init();
+  lcd.backlight();
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Conectando WiFi");
+
   botaoAumentar.iniciar();
   botaoDiminuir.iniciar();
   botaoPower.iniciar();
 
   ar.begin();
-  Serial.begin(115200);
   ar.setModel(ARRAH2E);
-
   ar.setMode(kFujitsuAcModeCool);
-  // ar.setTemp(23);
   ar.setFanSpeed(kFujitsuAcFanAuto);
-
-  preferences.begin("ar", false);
-  bool estadoAnteriorAntesDeCair = preferences.getBool("power", false);
-  Serial.printf("Estado salvo: %s\n", estadoAnteriorAntesDeCair ? "ligado" : "desligado");
-  pinMode(pinLedVermelho, OUTPUT);
-  pinMode(pinLedVerde, OUTPUT);
+  ar.setTemp(ultimaTemperaturaSalva);
 
   dhtSensor.setup(pinSensorDHT, DHTesp::DHT22);
-  
-  lcd.init();
-  lcd.backlight();
+
+  iniciarConexao();
 }
 
 void loop()
 {
+  conectividade.update();
+
   botaoPower.atualizar();
   botaoAumentar.atualizar();
   botaoDiminuir.atualizar();
 
-  if (botaoPower.pressionou()) // só age quando houve clique
+  if (botaoPower.pressionou())
     LigarEDesligar();
   if (botaoAumentar.pressionou())
     AumentarTemperatura();
-  if(botaoDiminuir.pressionou())
+  if (botaoDiminuir.pressionou())
     DiminuirTemperatura();
-    //TODO Função DiminuirTemperatura();
-  //todo Enquanto estiver conectando com o WiFi
-  const int intervaloParaPiscarLedVerde = 1000;
+
+  //? LED verde pisca SO enquanto nao esta conectado ao WiFi
+  const unsigned long intervaloParaPiscarLedVerde = 1000;
   static unsigned long tempoInicialPiscarLedVerde = 0;
-  
-  if (millis() > tempoInicialPiscarLedVerde + intervaloParaPiscarLedVerde)
+
+  if (!wifiConectado && millis() - tempoInicialPiscarLedVerde >= intervaloParaPiscarLedVerde)
   {
-    // if (NÃO CONECTADO)
-    //{
-      estadoLedVerde = !estadoLedVerde;
-      lcd.clear();
-      lcd.setCursor(0,0);
-      lcd.print("Conectando WiFi");
-    //}
-    //else if (CONECTADO)
-      // estadoLedVerde = LOW;
-
-    estadoLedVermelho = LOW;
-    digitalWrite(pinLedVermelho, estadoLedVermelho);    
-
+    estadoLedVerde = !estadoLedVerde;
     digitalWrite(pinLedVerde, estadoLedVerde);
     tempoInicialPiscarLedVerde = millis();
   }
-  
-  static unsigned long tempoInicialLeituraSensor = 0;
-  const int tempoEntreLeituraSensor = 2000;
 
-  if (millis() > tempoInicialLeituraSensor + tempoEntreLeituraSensor)
+  //? Leitura do DHT22 a cada 2s
+  static unsigned long tempoInicialLeituraSensor = 0;
+  const unsigned long tempoEntreLeituraSensor = 2000;
+
+  if (millis() - tempoInicialLeituraSensor >= tempoEntreLeituraSensor)
   {
+    tempoInicialLeituraSensor = millis(); //? sem isso, o sensor era lido em TODA volta do loop
+
     TempAndHumidity dataTempUmid = dhtSensor.getTempAndHumidity();
 
-    if (dhtSensor.getStatus() != DHTesp::ERROR_NONE) {
+    if (dhtSensor.getStatus() != DHTesp::ERROR_NONE)
+    {
       Serial.printf("Erro na leitura: %s\n\r", dhtSensor.getStatusString());
-    } else {
-      Serial.printf("Temperatura: %.1f °C | Umidade: %.1f %%", dataTempUmid.temperature, dataTempUmid.humidity);
+    }
+    else
+    {
+      Serial.printf("Temperatura: %.1f °C | Umidade: %.1f %%\n\r", dataTempUmid.temperature, dataTempUmid.humidity);
     }
   }
 }
 
 void LigarEDesligar()
 {
-  static bool estadoPower = preferences.getBool("power", false);
-  estadoPower ? ar.on() : ar.off();
+  estadoPower = !estadoPower; //? 1º: inverte. A partir daqui, estadoPower e o estado NOVO
 
-  ultimaTemperaturaSalva = preferences.getInt("ultimaTemperatura", 23);
-  ar.setTemp(ultimaTemperaturaSalva);
+  ar.setTemp(ultimaTemperaturaSalva); //? 2º: temperatura ANTES do on/off (setTemp mexe no comando interno)
+  estadoPower ? ar.on() : ar.off();   //? 3º: comando do estado novo
+  ar.send();                          //? 4º: envia o IR
 
-  ar.send();                                 // 3º: envia
-  preferences.putBool("power", estadoPower); // 4º: salva
+  preferences.putBool("power", estadoPower); //? 5º: salva uma vez so, o estado novo
   Serial.println(estadoPower ? "Enviado: LIGAR" : "Enviado: DESLIGAR");
-
-  estadoPower = !estadoPower;
-  preferences.putBool("power", estadoPower);
 }
 
 void AumentarTemperatura()
 {
-  int temperaturaAtualizada = 0;
-
-  ar.setTemp(ultimaTemperaturaSalva + 1);
-  temperaturaAtualizada = ar.getTemp();
-  ar.send();
-
-  ultimaTemperaturaSalva = temperaturaAtualizada;
-  preferences.putInt("ultimaTemperatura", temperaturaAtualizada);
+  AjustarTemperatura(+1);
 }
 
 void DiminuirTemperatura()
 {
-  int temperaturaAtualizada;
-
-  ar.setTemp(ultimaTemperaturaSalva - 1);
-  temperaturaAtualizada = ar.getTemp();
-  ar.send();
-
-  ultimaTemperaturaSalva = temperaturaAtualizada;
-  preferences.putInt("ultimaTemperatura", temperaturaAtualizada);
+  AjustarTemperatura(-1);
 }
 
-void aoConectarWiFi ()
+void AjustarTemperatura(int passo)
 {
+  if (!estadoPower)
+  {
+    Serial.println("Ar desligado: temperatura nao alterada");
+    return;
+  }
+
+  int novaTemperatura = ultimaTemperaturaSalva + passo;
+
+  if (novaTemperatura < kFujitsuAcMinTemp || novaTemperatura > kFujitsuAcMaxTemp)
+  {
+    Serial.printf("Limite atingido (%d a %d)\n", kFujitsuAcMinTemp, kFujitsuAcMaxTemp);
+    return;
+  }
+
+  ar.setTemp(novaTemperatura);
+  ar.send();
+
+  ultimaTemperaturaSalva = novaTemperatura;
+  preferences.putInt("ultimaTemperatura", novaTemperatura);
+  Serial.printf("Temperatura enviada: %d\n", novaTemperatura);
+}
+
+void aoConectarWiFi()
+{
+  wifiConectado = true;
+
   estadoLedVerde = HIGH;
+  estadoLedVermelho = LOW;
   digitalWrite(pinLedVerde, estadoLedVerde);
+  digitalWrite(pinLedVermelho, estadoLedVermelho);
 
   lcd.clear();
-  lcd.setCursor(0,0);
+  lcd.setCursor(0, 0);
   lcd.print("WiFi Conectado");
 }
 
-void aoDesconectarWiFi ()
+void aoDesconectarWiFi()
 {
+  wifiConectado = false;
+
   estadoLedVermelho = HIGH;
   digitalWrite(pinLedVermelho, estadoLedVermelho);
+
   lcd.clear();
-  lcd.setCursor(0,0);
+  lcd.setCursor(0, 0);
   lcd.print("WiFi Desconectado");
-  lcd.setCursor(0,1);
+  lcd.setCursor(0, 1);
   lcd.print("Tentando reconectar");
+}
+
+void aoConectarMQTT()
+{
+  Serial.printf("Conectado ao broker %s:%d como %s\n\r", BROKER, PORTA_BROKER, CLIENT_ID);
+}
+
+void aoDesconectarMQTT()
+{
+  Serial.printf("Broker desconectado - as mensagens vão ser salvas em fila\n\r");
+}
+
+void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
+{
+  Serial.printf("Recebido em: %s: %s\n\r", topico, mensagem.c_str());
+}
+
+time_t tempoAgora_posix() //pega o tempo atual do posix (timestamp)
+{
+  time_t agora = time(nullptr);
+
+  if (agora < TS_MINIMO)
+    return 0;
+
+  return agora;
+}
+
+void iniciarConexao()
+{
+  conectividade.definirPortalAutomatico(true, NOME_PORTAL, SENHA_PORTAL, QNT_FALHAS_ABRIR_PORTAL);
+
+  //? Registrar a funcao chamada todas que o WiFi conecta
+  conectividade.registrarCallbackWiFiConectado(aoConectarWiFi);
+
+  //? Resgistra na funcao chamada quando a conexao que existia cai
+  conectividade.registrarCallbackWiFiDesconectado(aoDesconectarWiFi);
+
+  //? Resgista a funcao chamada quando o MQTT e conectado
+  conectividade.registrarCallbackMQTTConectado(aoConectarMQTT);
+
+  //? Resgista a funcao chamada quando o MQTT e desconectado
+  conectividade.registrarCallbackMQTTDesconectado(aoDesconectarMQTT);
+
+  conectividade.configurarStatus(BASE_TOPICO "/status");
+
+  conectividade.registrarCallbackMensagem(aoReceberMensagemMQTT);
+
+  ConfigAWS configuracaoAWS = {BROKER, PORTA_BROKER, CLIENT_ID, CERT_CA, CERT_DISPOSITIVO, CERT_CHAVE};
+  conectividade.beginAWS(WIFI_SALVO, {configuracaoAWS}, topicos);
 }
