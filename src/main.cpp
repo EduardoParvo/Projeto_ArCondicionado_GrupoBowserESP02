@@ -31,9 +31,9 @@ const uint32_t TEMPO_PORTAL_SEG = 120;     //? Quantidade de tempo que o portal 
 #define PORTA_BROKER 8883
 #define CLIENT_ID "esp32-bowser"
 #define BASE_TOPICO "senai134/bowser"
-#define CERT_CA "/certs/AmazonRootCA1 (1).pem"
-#define CERT_DISPOSITIVO "/certs/BowserAmazon-certificate.pem.crt"
-#define CERT_CHAVE "/certs/BowserAmazon-private.pem.key"
+#define CERT_CA "/certs/AmazonRootCA1.pem"
+#define CERT_DISPOSITIVO "/certs/certificate.pem.crt"
+#define CERT_CHAVE "/certs/private.pem.key"
 const uint32_t INTERVALO_ENVIO_MS = 5000LU;
 
 //! ================================================= RELOGIOS ===========================================================
@@ -236,6 +236,9 @@ void aoConectarWiFi()
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("WiFi Conectado");
+
+  //Após conectar WIFI, sincronizar com timeStamp NTP
+  configTzTime(FUSO_HORARIO, SERVIDOR_NTP_1, SERVIDOR_NTP_2);
 }
 
 void aoDesconectarWiFi()
