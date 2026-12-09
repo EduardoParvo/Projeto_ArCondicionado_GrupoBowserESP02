@@ -66,11 +66,11 @@ void aoDesconectarWiFi ();
 void aoConectarWiFi ();
 void aoDesconectarWiFi ();
 
-const int pinoBotaoPower = 0;//TODO DEFINIR PINO BOTAO POWER
-const int pinoBotaoTempUp = 4;
-const int pinoBotaoTempDown = 15;
+const int pinoBotaoPower = 15;//TODO DEFINIR PINO BOTAO POWER
+const int pinoBotaoTempUp = 16;
+const int pinoBotaoTempDown = 17;
 
-const int pinLedInfra = 7;
+const int pinLedInfra = 4;
 const int pinSensorDHT; //! COLOCAR NUMERO DO PIN
 
 const int pinLedVermelho = 5;
