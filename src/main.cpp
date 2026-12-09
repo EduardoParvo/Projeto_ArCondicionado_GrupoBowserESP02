@@ -14,6 +14,7 @@ void aoConectarWiFi();
 void aoDesconectarWiFi();
 void LigarEDesligar();
 void AumentarTemperatura();
+void DiminuirTemperatura();
 
 //! ======================================================= PORTAL =======================================================
 #define NOME_PORTAL "Portal_Bowser"        //? Nome da rede para configurar o WiFi
@@ -91,6 +92,10 @@ int ultimaTemperaturaSalva = preferences.getInt("ultimaTemperatura", 23);
 
 void setup()
 {
+  botaoAumentar.iniciar();
+  botaoDiminuir.iniciar();
+  botaoPower.iniciar();
+
   ar.begin();
   Serial.begin(115200);
   ar.setModel(ARRAH2E);
@@ -115,11 +120,14 @@ void loop()
 {
   botaoPower.atualizar();
   botaoAumentar.atualizar();
+  botaoDiminuir.atualizar();
 
   if (botaoPower.pressionou()) // só age quando houve clique
     LigarEDesligar();
   if (botaoAumentar.pressionou())
     AumentarTemperatura();
+  if(botaoDiminuir.pressionou())
+    DiminuirTemperatura();
     //TODO Função DiminuirTemperatura();
   //todo Enquanto estiver conectando com o WiFi
   const int intervaloParaPiscarLedVerde = 1000;
@@ -180,6 +188,18 @@ void AumentarTemperatura()
   int temperaturaAtualizada = 0;
 
   ar.setTemp(ultimaTemperaturaSalva + 1);
+  temperaturaAtualizada = ar.getTemp();
+  ar.send();
+
+  ultimaTemperaturaSalva = temperaturaAtualizada;
+  preferences.putInt("ultimaTemperatura", temperaturaAtualizada);
+}
+
+void DiminuirTemperatura()
+{
+  int temperaturaAtualizada;
+
+  ar.setTemp(ultimaTemperaturaSalva - 1);
   temperaturaAtualizada = ar.getTemp();
   ar.send();
 
