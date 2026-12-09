@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <LiquidCrystal_I2C.h>
+#include <DHTesp.h>
 #include <ConectividadeESP32.h>
 #include <IRremoteESP8266.h>
 #include <ir_Fujitsu.h>
@@ -20,13 +22,13 @@ const uint8_t QNT_FALHAS_ABRIR_PORTAL = 3; //? Quantidade de tentativas de conex
 const uint32_t TEMPO_PORTAL_SEG = 120;     //? Quantidade de tempo que o portal fica aberto
 
 //! ===================================================== BROKER MQTT =====================================================
-#define BROKER "a2b1z6oq86vqfn-ats.iot.us-east-1.amazonaws.com" // DOMAIN
+#define BROKER "a2iryx2sibomfx-ats.iot.us-east-1.amazonaws.com" // DOMAIN
 #define PORTA_BROKER 8883
 #define CLIENT_ID "esp32-bowser"
-#define BASE_TOPICO "senai134/heitor"
-#define CERT_CA "/certs/AmazonRootCA1.pem"
-#define CERT_DISPOSITIVO "/certs/certificate.pem.crt"
-#define CERT_CHAVE "/certs/private.pem.key"
+#define BASE_TOPICO "senai134/bowser"
+#define CERT_CA "/certs/AmazonRootCA1 (1).pem"
+#define CERT_DISPOSITIVO "/certs/BowserAmazon-certificate.pem.crt"
+#define CERT_CHAVE "/certs/BowserAmazon-private.pem.key"
 const uint32_t INTERVALO_ENVIO_MS = 5000LU;
 
 //! ================================================= RELOGIOS ===========================================================
@@ -38,12 +40,12 @@ const time_t TS_MINIMO = 1767225600LL; //? 1.767.225.600 -> 01/01/2026 00:00
 //! ================================================ TOPICO GLOBAIS ======================================================
 //? A biblioteca so guarda o endereco
 const char *TOPICO_PUB[] = {
-    BASE_TOPICO "/telemetria", //? indice 0 -> envia os dados
-    BASE_TOPICO "/resposta"    //? indice 1 -> confirma o comando
+  BASE_TOPICO "/telemetria", //? indice 0 -> envia os dados
+  BASE_TOPICO "/resposta"    //? indice 1 -> confirma o comando
 };
 
 const char *TOPICO_SUB[] = {
-    BASE_TOPICO "/comando" //? indice 0 -> recebe o comando
+  BASE_TOPICO "/comando" //? indice 0 -> recebe o comando
 };
 
 //? Informa a biblioteca sobre onde estao os topicos e suas quantidades
@@ -52,16 +54,6 @@ ConfigTopicos topicos = {TOPICO_PUB, 2, TOPICO_SUB, 1};
 //! ====================================================== HARDWARE ======================================================
 const int PINO_BOOT = 0;
 const uint32_t TEMPO_BOTAO_ABRIR_PORTAL_MS = 3000; //? Quando o botao for apertado por 3s abre o portal
-#include <LiquidCrystal_I2C.h>
-#include <DHTesp.h>
-
-LiquidCrystal_I2C lcd (0x27, 20, 4);
-DHTesp dhtSensor;
-
-LiquidCrystal_I2C lcd (0x27, 20, 4);
-
-void aoConectarWiFi ();
-void aoDesconectarWiFi ();
 
 void aoConectarWiFi ();
 void aoDesconectarWiFi ();
@@ -71,7 +63,7 @@ const int pinoBotaoTempUp = 16;
 const int pinoBotaoTempDown = 17;
 
 const int pinLedInfra = 4;
-const int pinSensorDHT; //! COLOCAR NUMERO DO PIN
+const int pinSensorDHT = 13; //! COLOCAR NUMERO DO PIN
 
 const int pinLedVermelho = 5;
 const int pinLedVerde = 6;
@@ -88,6 +80,12 @@ Botao botaoDiminuir(pinoBotaoTempDown);
 
 //! ======================================================= CONFIG OBJETO PREFERENCES =============================================
 Preferences preferences;
+
+//! ======================================================= CONFIG OBJETO LCD ===================================================
+LiquidCrystal_I2C lcd (0x27, 20, 4);
+
+//! ======================================================= CONFIG OBJETO DHT22 =================================================
+DHTesp dhtSensor;
 
 int ultimaTemperaturaSalva = preferences.getInt("ultimaTemperatura", 23);
 
@@ -116,6 +114,7 @@ void setup()
 void loop()
 {
   botaoPower.atualizar();
+  botaoAumentar.atualizar();
 
   if (botaoPower.pressionou()) // só age quando houve clique
     LigarEDesligar();
@@ -187,6 +186,7 @@ void AumentarTemperatura()
   ultimaTemperaturaSalva = temperaturaAtualizada;
   preferences.putInt("ultimaTemperatura", temperaturaAtualizada);
 }
+
 void aoConectarWiFi ()
 {
   estadoLedVerde = HIGH;
