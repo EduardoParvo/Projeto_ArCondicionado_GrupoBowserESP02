@@ -47,11 +47,10 @@ const time_t TS_MINIMO = 1767225600LL; //? 1.767.225.600 -> 01/01/2026 00:00
 //? A biblioteca so guarda o endereco
 const char *TOPICO_PUB[] = {
   BASE_TOPICO "/comando", //? indice 0 -> envia os dados
-  BASE_TOPICO "/resposta"    //? indice 1 -> confirma o comando
 };
 
 const char *TOPICO_SUB[] = {
-  BASE_TOPICO "/telemetria" //? indice 0 -> recebe o comando
+  BASE_TOPICO "/resposta" //? indice 0 -> recebe o comando
 };
 
 //? Informa a biblioteca sobre onde estao os topicos e suas quantidades
@@ -251,8 +250,13 @@ void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
   JsonDocument doc;
   DeserializationError erro = deserializeJson(doc, mensagem);
   Serial.println(erro.c_str());
+  if(erro)
+  {
+    Serial.println("Erro de deserialização");
+    return;
+  }
 
-  estadoPower = doc["COLOCAR AQUI O NOME NO JSON"]; //! COLOCAR O NOME DO JSON QUE VAI RECEBER O LIGADO
+  estadoPower = doc["ligado"];
 }
 
 void iniciarConexao()
