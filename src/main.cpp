@@ -103,6 +103,11 @@ LiquidCrystal_I2C lcd(0x27, 20, 4);
 //! ======================================================= CONFIG OBJETO DHT22 =================================================
 DHTesp dhtSensor;
 
+int trintaMinutos = 1800; //? 30 minutos
+long contadorTimerAC = trintaMinutos; 
+bool modoTimerConfiguravel = false;
+unsigned long tempoInicialCooldownParaConfirmarTimer = 0;
+
 void setup()
 {
   Serial.begin(115200); //? primeiro de tudo, para ver as mensagens dos proximos passos
@@ -148,10 +153,50 @@ void loop()
 
   if (botaoPower.pressionou())
     LigarEDesligar();
-  if (botaoAumentar.pressionou())
-    AumentarTemperatura();
-  if (botaoDiminuir.pressionou())
-    DiminuirTemperatura();
+
+  const int tempoEsperaParaConfirmarTimer = 10000;
+
+  if (!modoTimerConfiguravel)
+  {
+    if (botaoAumentar.pressionou())
+      AumentarTemperatura();
+    if (botaoDiminuir.pressionou())
+      DiminuirTemperatura();
+  }
+  else
+  {
+    if (botaoAumentar.pressionou())
+    {
+      contadorTimerAC = contadorTimerAC + trintaMinutos;
+      tempoInicialCooldownParaConfirmarTimer = millis();
+    }
+    else if (botaoDiminuir.pressionou() && contadorTimerAC > trintaMinutos)
+    {
+      contadorTimerAC = contadorTimerAC - trintaMinutos;
+      tempoInicialCooldownParaConfirmarTimer = millis();
+    }
+    else if (millis() - tempoInicialCooldownParaConfirmarTimer >= tempoEsperaParaConfirmarTimer)
+    {
+      modoTimerConfiguravel = false;
+    }
+  }
+
+  static unsigned long tempoInicialTimerRodando = 0;
+  const int umSegundoTimerAC = 1000;
+
+  if (millis() - tempoInicialTimerRodando >= umSegundoTimerAC && estadoPower && !modoTimerConfiguravel)
+  {
+    contadorTimerAC --;
+    tempoInicialTimerRodando = millis();
+  }
+
+  //! GUARDAR O CONTADOR NO PREFERENCES
+
+  if (contadorTimerAC <= 0 && estadoPower)
+  {
+    estadoPower = false;
+    //! ENVIAR A INFORMACAO DE DESLIGAR PRO OUTRO ESP
+  }
 
   //? LED verde pisca SO enquanto nao esta conectado ao WiFi
   const unsigned long intervaloParaPiscarLedVerde = 1000;
@@ -208,6 +253,12 @@ bool DefinirPower(bool novoEstado)
 
   preferences.putBool("power", estadoPower); //? 5º: salva uma vez so, o estado novo
   Serial.println(estadoPower ? "Enviado: LIGAR" : "Enviado: DESLIGAR");
+  if (novoEstado)
+  {
+    contadorTimerAC = trintaMinutos;
+    modoTimerConfiguravel = true;
+    tempoInicialCooldownParaConfirmarTimer = millis();
+  }
   return true;
 }
 
