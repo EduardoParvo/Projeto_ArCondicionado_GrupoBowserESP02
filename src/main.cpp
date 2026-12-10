@@ -44,12 +44,12 @@ const time_t TS_MINIMO = 1767225600LL; //? 1.767.225.600 -> 01/01/2026 00:00
 //! ================================================ TOPICO GLOBAIS ======================================================
 //? A biblioteca so guarda o endereco
 const char *TOPICO_PUB[] = {
-  BASE_TOPICO "/telemetria", //? indice 0 -> envia os dados
+  BASE_TOPICO "/comando", //? indice 0 -> envia os dados
   BASE_TOPICO "/resposta"    //? indice 1 -> confirma o comando
 };
 
 const char *TOPICO_SUB[] = {
-  BASE_TOPICO "/comando" //? indice 0 -> recebe o comando
+  BASE_TOPICO "/telemetria" //? indice 0 -> recebe o comando
 };
 
 //? Informa a biblioteca sobre onde estao os topicos e suas quantidades
@@ -70,6 +70,7 @@ Botao botaoDiminuir(pinoBotaoTempDown);
 
 //! ====================================================== JSONDOCUMENT ===================================================
 JsonDocument doc;
+bool wifiConectado = false;       //? true enquanto o WiFi esta conectado (atualizado pelos callbacks)
 
 
 void setup()
@@ -102,6 +103,7 @@ void loop()
 
 void LigarEDesligar()
 {
+
  doc.clear();
  doc["alternar"] = true;
 
@@ -113,6 +115,7 @@ void LigarEDesligar()
 
 void AumentarTemperatura()
 {
+
  doc.clear();
  doc["aumentar"] = true;
 
@@ -125,12 +128,54 @@ void AumentarTemperatura()
 void DiminuirTemperatura()
 {
  doc.clear();
- doc["Diminuir"] = true;
+ doc["diminuir"] = true;
 
  String mensagemDiminuir;
  serializeJson(doc, mensagemDiminuir);
  conectividade.publicar(TOPICO_PUB[0], mensagemDiminuir);
 
+}
+
+
+void aoConectarWiFi()
+{
+  wifiConectado = true;
+
+  //? Apos conectar o WiFi, sincroniza o horario via NTP
+  configTzTime(FUSO_HORARIO, SERVIDOR_NTP_1, SERVIDOR_NTP_2);
+}
+
+void aoDesconectarWiFi()
+{
+  wifiConectado = false;
+}
+
+void aoConectarMQTT()
+{
+  Serial.printf("Conectado ao broker %s:%d como %s\n\r", BROKER, PORTA_BROKER, CLIENT_ID);
+}
+
+void aoDesconectarMQTT()
+{
+  Serial.printf("Broker desconectado - as mensagens vão ser salvas em fila\n\r");
+}
+
+void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
+{
+  Serial.printf("Recebido em: %s: %s\n\r", topico, mensagem.c_str());
+
+  if (strcmp(topico, TOPICO_SUB[0]) == 0) //? so trata o topico de comando
+    tratarJsonComando(mensagem);
+}
+
+time_t tempoAgora_posix() //pega o tempo atual do posix (timestamp)
+{
+  time_t agora = time(nullptr);
+
+  if (agora < TS_MINIMO)
+    return 0;
+
+  return agora;
 }
 
 void iniciarConexao()
