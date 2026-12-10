@@ -15,10 +15,12 @@ void aoDesconectarWiFi();
 void aoConectarMQTT();
 void aoDesconectarMQTT();
 void aoReceberMensagemMQTT(const char *topico, const String &mensagem);
-void LigarEDesligar();
-void AumentarTemperatura();
-void DiminuirTemperatura();
-void AjustarTemperatura(int passo);
+bool LigarEDesligar();
+bool AumentarTemperatura();
+bool DiminuirTemperatura();
+bool AjustarTemperatura(int passo);
+bool DefinirPower(bool novoEstado);
+void tratarJsonComando(const String &mensagem);
 
 //! ======================================================= PORTAL =======================================================
 #define NOME_PORTAL "Portal_Bowser"        //? Nome da rede para configurar o WiFi
@@ -35,6 +37,11 @@ const uint32_t TEMPO_PORTAL_SEG = 120;     //? Quantidade de tempo que o portal 
 #define CERT_DISPOSITIVO "/certs/certificate.pem.crt"
 #define CERT_CHAVE "/certs/private.pem.key"
 const uint32_t INTERVALO_ENVIO_MS = 5000LU;
+
+//! ===================================================== ID DESTE AR ======================================================
+//? Identificacao deste ar (chave do DynamoDB). Nao e usado para filtrar comandos recebidos.
+//? Util quando este ESP32 publicar telemetria/resposta com o proprio id.
+#define ID_AR "ar01"
 
 //! ================================================= RELOGIOS ===========================================================
 #define FUSO_HORARIO "<-03>3"
@@ -178,9 +185,22 @@ void loop()
   }
 }
 
-void LigarEDesligar()
+bool LigarEDesligar()
 {
-  estadoPower = !estadoPower; //? 1º: inverte. A partir daqui, estadoPower e o estado NOVO
+  return DefinirPower(!estadoPower); //? alternar = pedir o estado oposto ao atual
+}
+
+//? Funcao unica que liga/desliga de verdade. Botao local, "alternar" e "ligado" do JSON passam por aqui
+//? Retorna true se enviou o IR, false se nao havia nada a fazer
+bool DefinirPower(bool novoEstado)
+{
+  if (novoEstado == estadoPower)
+  {
+    Serial.printf("Ar ja esta %s: nada a enviar\n", estadoPower ? "ligado" : "desligado");
+    return false;
+  }
+
+  estadoPower = novoEstado; //? 1º: atualiza. A partir daqui, estadoPower e o estado NOVO
 
   ar.setTemp(ultimaTemperaturaSalva); //? 2º: temperatura ANTES do on/off (setTemp mexe no comando interno)
   estadoPower ? ar.on() : ar.off();   //? 3º: comando do estado novo
@@ -188,24 +208,26 @@ void LigarEDesligar()
 
   preferences.putBool("power", estadoPower); //? 5º: salva uma vez so, o estado novo
   Serial.println(estadoPower ? "Enviado: LIGAR" : "Enviado: DESLIGAR");
+  return true;
 }
 
-void AumentarTemperatura()
+bool AumentarTemperatura()
 {
-  AjustarTemperatura(+1);
+  return AjustarTemperatura(+1);
 }
 
-void DiminuirTemperatura()
+bool DiminuirTemperatura()
 {
-  AjustarTemperatura(-1);
+  return AjustarTemperatura(-1);
 }
 
-void AjustarTemperatura(int passo)
+//? Retorna true se enviou o IR, false se ignorou (ar desligado ou limite)
+bool AjustarTemperatura(int passo)
 {
   if (!estadoPower)
   {
     Serial.println("Ar desligado: temperatura nao alterada");
-    return;
+    return false;
   }
 
   int novaTemperatura = ultimaTemperaturaSalva + passo;
@@ -213,7 +235,7 @@ void AjustarTemperatura(int passo)
   if (novaTemperatura < kFujitsuAcMinTemp || novaTemperatura > kFujitsuAcMaxTemp)
   {
     Serial.printf("Limite atingido (%d a %d)\n", kFujitsuAcMinTemp, kFujitsuAcMaxTemp);
-    return;
+    return false;
   }
 
   ar.setTemp(novaTemperatura);
@@ -222,6 +244,7 @@ void AjustarTemperatura(int passo)
   ultimaTemperaturaSalva = novaTemperatura;
   preferences.putInt("ultimaTemperatura", novaTemperatura);
   Serial.printf("Temperatura enviada: %d\n", novaTemperatura);
+  return true;
 }
 
 void aoConectarWiFi()
@@ -237,7 +260,7 @@ void aoConectarWiFi()
   lcd.setCursor(0, 0);
   lcd.print("WiFi Conectado");
 
-  //Após conectar WIFI, sincronizar com timeStamp NTP
+  //? Apos conectar o WiFi, sincroniza o horario via NTP
   configTzTime(FUSO_HORARIO, SERVIDOR_NTP_1, SERVIDOR_NTP_2);
 }
 
@@ -268,6 +291,9 @@ void aoDesconectarMQTT()
 void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
 {
   Serial.printf("Recebido em: %s: %s\n\r", topico, mensagem.c_str());
+
+  if (strcmp(topico, TOPICO_SUB[0]) == 0) //? so trata o topico de comando
+    tratarJsonComando(mensagem);
 }
 
 time_t tempoAgora_posix() //pega o tempo atual do posix (timestamp)
@@ -302,4 +328,92 @@ void iniciarConexao()
 
   ConfigAWS configuracaoAWS = {BROKER, PORTA_BROKER, CLIENT_ID, CERT_CA, CERT_DISPOSITIVO, CERT_CHAVE};
   conectividade.beginAWS(WIFI_SALVO, {configuracaoAWS}, topicos);
+}
+
+void tratarJsonComando(const String &mensagem)
+{
+  JsonDocument doc; //? ArduinoJson v7. Na v6 troque por StaticJsonDocument<256> doc;
+  DeserializationError erro = deserializeJson(doc, mensagem);
+
+  JsonDocument resp; //? JSON de confirmacao enviado de volta
+  resp["id_arCondicionado"] = ID_AR;
+
+  //? JSON invalido: tambem avisa o emissor, senao ele ficaria sem saber
+  if (erro)
+  {
+    Serial.printf("Erro ao interpretar o JSON: %s\n\r", erro.c_str());
+    resp["status"] = "erro";
+    resp["motivo"] = "json_invalido";
+
+    String saida;
+    serializeJson(resp, saida);
+    Serial.printf("Resposta (handshake): %s\n\r", saida.c_str());
+    //! AJUSTAR: publicar "saida" no topico /resposta (TOPICO_PUB[1]) com o seu metodo da biblioteca
+    // conectividade.publicar(...);
+    return;
+  }
+
+  //? id_arCondicionado e so identificacao (chave de particao/classificacao do DynamoDB).
+  //? NAO filtra o comando: quem decide o destino e o topico MQTT. Aqui so registramos no Serial.
+  const char *id = doc["id_arCondicionado"] | "";
+  Serial.printf("Comando recebido (id_arCondicionado: '%s')\n\r", id);
+
+  int pedidos = 0;    //? quantos comandos vieram no JSON
+  int executados = 0; //? quantos realmente geraram IR
+
+  //? Power. Campo ausente = nenhuma acao. "ligado" tem prioridade sobre "alternar"
+  if (doc["ligado"].is<bool>())
+  {
+    pedidos++;
+    if (DefinirPower(doc["ligado"].as<bool>()))
+      executados++;
+  }
+  else if (doc["alternar"] | false)
+  {
+    pedidos++;
+    if (LigarEDesligar())
+      executados++;
+  }
+
+  //? Temperatura (ignora se o ar estiver desligado ou no limite)
+  if (doc["aumentar"] | false)
+  {
+    pedidos++;
+    if (AumentarTemperatura())
+      executados++;
+  }
+
+  if (doc["diminuir"] | false)
+  {
+    pedidos++;
+    if (DiminuirTemperatura())
+      executados++;
+  }
+
+  //? Monta a confirmacao
+  const char *status;
+  if (pedidos == 0)
+    status = "sem_comando";
+  else if (executados == pedidos)
+    status = "ok";
+  else if (executados == 0)
+    status = "ignorado";
+  else
+    status = "parcial";
+
+  resp["status"] = status;
+  resp["comandos_pedidos"] = pedidos;
+  resp["comandos_executados"] = executados;
+  resp["ligado"] = estadoPower;                          //? estado depois do comando
+  resp["temperatura_configurada"] = ultimaTemperaturaSalva; //? setpoint depois do comando
+
+  time_t agora = tempoAgora_posix();
+  if (agora > 0) //? so inclui se o NTP ja sincronizou
+    resp["timestamp"] = (uint32_t)agora;
+
+  String saida;
+  serializeJson(resp, saida);
+  Serial.printf("Resposta (handshake): %s\n\r", saida.c_str());
+  //! AJUSTAR: publicar "saida" no topico /resposta (TOPICO_PUB[1]) com o seu metodo da biblioteca
+  // conectividade.publicar(...);
 }
