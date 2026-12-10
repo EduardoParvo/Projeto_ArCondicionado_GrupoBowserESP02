@@ -1,0 +1,156 @@
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <ConectividadeESP32.h>
+#include <Botao.h>
+#include <Preferences.h>
+
+void iniciarConexao();
+void aoConectarWiFi();
+void aoDesconectarWiFi();
+void aoConectarMQTT();
+void aoDesconectarMQTT();
+void LigarEDesligar();
+void AumentarTemperatura();
+void DiminuirTemperatura();
+void tratarJsonComando(const String &mensagem);
+
+//! ======================================================= PORTAL =======================================================
+#define NOME_PORTAL "Portal_Bowser"        //? Nome da rede para configurar o WiFi
+#define SENHA_PORTAL nullptr               //? Ponteiro vazio -> Sem senha
+const uint8_t QNT_FALHAS_ABRIR_PORTAL = 3; //? Quantidade de tentativas de conexao para abrir o portal automaticamente
+const uint32_t TEMPO_PORTAL_SEG = 120;     //? Quantidade de tempo que o portal fica aberto
+
+//! ===================================================== BROKER MQTT =====================================================
+#define BROKER "a2iryx2sibomfx-ats.iot.us-east-1.amazonaws.com" // DOMAIN
+#define PORTA_BROKER 8883
+#define CLIENT_ID "esp32-01bowser"
+#define BASE_TOPICO "senai134/bowser"
+#define CERT_CA "/certs/AmazonRootCA1.pem"
+#define CERT_DISPOSITIVO "/certs/certificate.pem.crt"
+#define CERT_CHAVE "/certs/private.pem.key"
+const uint32_t INTERVALO_ENVIO_MS = 5000LU;
+
+//! ===================================================== ID DESTE AR ======================================================
+//? Identificacao deste ar (chave do DynamoDB). Nao e usado para filtrar comandos recebidos.
+//? Util quando este ESP32 publicar telemetria/resposta com o proprio id.
+#define ID_AR "ar01"
+
+//! ================================================= RELOGIOS ===========================================================
+#define FUSO_HORARIO "<-03>3"
+#define SERVIDOR_NTP_1 "pool.ntp.org"
+#define SERVIDOR_NTP_2 "time.google.com"
+const time_t TS_MINIMO = 1767225600LL; //? 1.767.225.600 -> 01/01/2026 00:00
+
+//! ================================================ TOPICO GLOBAIS ======================================================
+//? A biblioteca so guarda o endereco
+const char *TOPICO_PUB[] = {
+  BASE_TOPICO "/telemetria", //? indice 0 -> envia os dados
+  BASE_TOPICO "/resposta"    //? indice 1 -> confirma o comando
+};
+
+const char *TOPICO_SUB[] = {
+  BASE_TOPICO "/comando" //? indice 0 -> recebe o comando
+};
+
+//? Informa a biblioteca sobre onde estao os topicos e suas quantidades
+ConfigTopicos topicos = {TOPICO_PUB, 2, TOPICO_SUB, 1};
+
+//! ====================================================== HARDWARE ======================================================
+const int PINO_BOOT = 0;
+const uint32_t TEMPO_BOTAO_ABRIR_PORTAL_MS = 3000; //? Quando o botao for apertado por 3s abre o portal
+
+const int pinoBotaoPower = 15;
+const int pinoBotaoTempUp = 16;
+const int pinoBotaoTempDown = 17;
+
+//! ====================================================== CONFIG OBJETOS BOTÃO ===================================================
+Botao botaoPower(pinoBotaoPower);
+Botao botaoAumentar(pinoBotaoTempUp);
+Botao botaoDiminuir(pinoBotaoTempDown);
+
+//! ====================================================== JSONDOCUMENT ===================================================
+JsonDocument doc;
+
+
+void setup()
+{
+  Serial.begin(115200); //? primeiro de tudo, para ver as mensagens dos proximos passos
+
+  botaoAumentar.iniciar();
+  botaoDiminuir.iniciar();
+  botaoPower.iniciar();
+
+
+  iniciarConexao();
+}
+
+void loop()
+{
+  conectividade.update();
+
+  botaoPower.atualizar();
+  botaoAumentar.atualizar();
+  botaoDiminuir.atualizar();
+
+  if (botaoPower.pressionou())
+    LigarEDesligar();
+  if (botaoAumentar.pressionou())
+    AumentarTemperatura();
+  if (botaoDiminuir.pressionou())
+    DiminuirTemperatura();
+}
+
+void LigarEDesligar()
+{
+ doc.clear();
+ doc["alternar"] = true;
+
+ String mensagemStatus;
+ serializeJson(doc, mensagemStatus);
+ conectividade.publicar(TOPICO_PUB[0], mensagemStatus);
+
+}
+
+void AumentarTemperatura()
+{
+ doc.clear();
+ doc["aumentar"] = true;
+
+ String mensagemAumentar;
+ serializeJson(doc, mensagemAumentar);
+ conectividade.publicar(TOPICO_PUB[0], mensagemAumentar);
+
+}
+
+void DiminuirTemperatura()
+{
+ doc.clear();
+ doc["Diminuir"] = true;
+
+ String mensagemDiminuir;
+ serializeJson(doc, mensagemDiminuir);
+ conectividade.publicar(TOPICO_PUB[0], mensagemDiminuir);
+
+}
+
+void iniciarConexao()
+{
+  conectividade.definirPortalAutomatico(true, NOME_PORTAL, SENHA_PORTAL, QNT_FALHAS_ABRIR_PORTAL);
+
+  //? Registrar a funcao chamada todas que o WiFi conecta
+  conectividade.registrarCallbackWiFiConectado(aoConectarWiFi);
+
+  //? Resgistra na funcao chamada quando a conexao que existia cai
+  conectividade.registrarCallbackWiFiDesconectado(aoDesconectarWiFi);
+
+  //? Resgista a funcao chamada quando o MQTT e conectado
+  conectividade.registrarCallbackMQTTConectado(aoConectarMQTT);
+
+  //? Resgista a funcao chamada quando o MQTT e desconectado
+  conectividade.registrarCallbackMQTTDesconectado(aoDesconectarMQTT);
+
+  conectividade.configurarStatus(BASE_TOPICO "/status");
+
+  ConfigAWS configuracaoAWS = {BROKER, PORTA_BROKER, CLIENT_ID, CERT_CA, CERT_DISPOSITIVO, CERT_CHAVE};
+  conectividade.beginAWS(WIFI_SALVO, {configuracaoAWS}, topicos);
+}
