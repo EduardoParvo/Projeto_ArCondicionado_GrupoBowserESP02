@@ -195,7 +195,7 @@ void loop()
   if (contadorTimerAC <= 0 && estadoPower)
   {
     estadoPower = false;
-    //! ENVIAR A INFORMACAO DE DESLIGAR PRO OUTRO ESP
+    LigarEDesligar();
   }
 
   //? LED verde pisca SO enquanto nao esta conectado ao WiFi
