@@ -3,6 +3,7 @@
 #include <ConectividadeESP32.h>
 #include <Botao.h>
 #include <Preferences.h>
+#include <LiquidCrystal_I2C.h>
 
 void iniciarConexao();
 void aoConectarWiFi();
@@ -12,6 +13,7 @@ void aoDesconectarMQTT();
 void LigarEDesligar();
 void AumentarTemperatura();
 void DiminuirTemperatura();
+void aoReceberMensagemMQTT(const char *topico, const String &mensagem);
 void tratarJsonComando(const String &mensagem);
 
 //! ======================================================= PORTAL =======================================================
@@ -72,15 +74,31 @@ Botao botaoDiminuir(pinoBotaoTempDown);
 JsonDocument doc;
 bool wifiConectado = false;       //? true enquanto o WiFi esta conectado (atualizado pelos callbacks)
 
+//! =================== LCD ===================
+LiquidCrystal_I2C lcd(0x27, 20, 4);
+
+//! --- Config timer ---
+Preferences preferencias;
+int trintaMinutos = 1800; //? 30 minutos
+long contadorTimerAC = trintaMinutos; 
+bool modoTimerConfiguravel = false;
+unsigned long tempoInicialCooldownParaConfirmarTimer = 0;
+bool estadoPower = false;
+//! ---------------------
 
 void setup()
 {
   Serial.begin(115200); //? primeiro de tudo, para ver as mensagens dos proximos passos
+  lcd.init();
 
   botaoAumentar.iniciar();
   botaoDiminuir.iniciar();
   botaoPower.iniciar();
 
+  preferencias.begin("timer_ac", true);
+  estadoPower = preferencias.getBool("power", false); 
+  contadorTimerAC = preferencias.getLong("contador", trintaMinutos);
+  preferencias.end();
 
   iniciarConexao();
 }
@@ -94,11 +112,67 @@ void loop()
   botaoDiminuir.atualizar();
 
   if (botaoPower.pressionou())
+  {
+    contadorTimerAC = trintaMinutos;
+    modoTimerConfiguravel = true;
+    tempoInicialCooldownParaConfirmarTimer = millis();
     LigarEDesligar();
-  if (botaoAumentar.pressionou())
-    AumentarTemperatura();
-  if (botaoDiminuir.pressionou())
-    DiminuirTemperatura();
+
+    preferencias.begin("timer_ac", false);
+    preferencias.putBool("power", estadoPower);
+    preferencias.putLong("contador", contadorTimerAC);
+    preferencias.end();
+  }
+
+  const int tempoEsperaParaConfirmarTimer = 10000;
+
+  if (!modoTimerConfiguravel)
+  {
+    if (botaoAumentar.pressionou())
+      AumentarTemperatura();
+    if (botaoDiminuir.pressionou())
+      DiminuirTemperatura();
+  }
+  else
+  {
+    if (botaoAumentar.pressionou())
+    {
+      contadorTimerAC = contadorTimerAC + trintaMinutos;
+      tempoInicialCooldownParaConfirmarTimer = millis();
+    }
+    else if (botaoDiminuir.pressionou() && contadorTimerAC > trintaMinutos)
+    {
+      contadorTimerAC = contadorTimerAC - trintaMinutos;
+      tempoInicialCooldownParaConfirmarTimer = millis();
+    }
+    else if (millis() - tempoInicialCooldownParaConfirmarTimer >= tempoEsperaParaConfirmarTimer)
+    {
+      modoTimerConfiguravel = false;
+    }
+  }
+
+  static unsigned long tempoInicialTimerRodando = 0;
+  const int umSegundoTimerAC = 1000;
+
+  if (millis() - tempoInicialTimerRodando >= umSegundoTimerAC && estadoPower && !modoTimerConfiguravel)
+  {
+    contadorTimerAC --;
+    preferencias.begin("timer_ac", false);
+    preferencias.putLong("contador", contadorTimerAC);
+    preferencias.end();
+    tempoInicialTimerRodando = millis();
+  }
+
+  if (contadorTimerAC <= 0 && estadoPower)
+  {
+    estadoPower = false;
+    LigarEDesligar();
+
+    preferencias.begin("timer_ac", false);
+    preferencias.putBool("power", false);
+    preferencias.putLong("contador", trintaMinutos);
+    preferencias.end();
+  }
 }
 
 void LigarEDesligar()
@@ -160,14 +234,6 @@ void aoDesconectarMQTT()
   Serial.printf("Broker desconectado - as mensagens vão ser salvas em fila\n\r");
 }
 
-void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
-{
-  Serial.printf("Recebido em: %s: %s\n\r", topico, mensagem.c_str());
-
-  if (strcmp(topico, TOPICO_SUB[0]) == 0) //? so trata o topico de comando
-    tratarJsonComando(mensagem);
-}
-
 time_t tempoAgora_posix() //pega o tempo atual do posix (timestamp)
 {
   time_t agora = time(nullptr);
@@ -176,6 +242,17 @@ time_t tempoAgora_posix() //pega o tempo atual do posix (timestamp)
     return 0;
 
   return agora;
+}
+
+void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
+{
+  Serial.printf("Recebido em: %s: %s\n\r", topico, mensagem.c_str());
+
+  JsonDocument doc;
+  DeserializationError erro = deserializeJson(doc, mensagem);
+  Serial.println(erro.c_str());
+
+  estadoPower = doc["COLOCAR AQUI O NOME NO JSON"]; //! COLOCAR O NOME DO JSON QUE VAI RECEBER O LIGADO
 }
 
 void iniciarConexao()
@@ -193,6 +270,8 @@ void iniciarConexao()
 
   //? Resgista a funcao chamada quando o MQTT e desconectado
   conectividade.registrarCallbackMQTTDesconectado(aoDesconectarMQTT);
+
+  conectividade.registrarCallbackMensagem(aoReceberMensagemMQTT);
 
   conectividade.configurarStatus(BASE_TOPICO "/status");
 
