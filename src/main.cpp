@@ -14,15 +14,16 @@ void LigarEDesligar();
 void AumentarTemperatura();
 void DiminuirTemperatura();
 void aoReceberMensagemMQTT(const char *topico, const String &mensagem);
-void tratarJsonComando(const String &mensagem);
 
 //! ======================================================= PORTAL =======================================================
-#define NOME_PORTAL "Portal_Bowser"        //? Nome da rede para configurar o WiFi
-#define SENHA_PORTAL nullptr               //? Ponteiro vazio -> Sem senha
+
+#define NOME_PORTAL "Portal_Bowser" //? Nome da rede para configurar o WiFi
+#define SENHA_PORTAL nullptr //? Ponteiro vazio -> Sem senha
 const uint8_t QNT_FALHAS_ABRIR_PORTAL = 3; //? Quantidade de tentativas de conexao para abrir o portal automaticamente
-const uint32_t TEMPO_PORTAL_SEG = 120;     //? Quantidade de tempo que o portal fica aberto
+const uint32_t TEMPO_PORTAL_SEG = 120; //? Quantidade de tempo que o portal fica aberto
 
 //! ===================================================== BROKER MQTT =====================================================
+
 #define BROKER "a2iryx2sibomfx-ats.iot.us-east-1.amazonaws.com" // DOMAIN
 #define PORTA_BROKER 8883
 #define CLIENT_ID "esp32-01bowser"
@@ -33,56 +34,64 @@ const uint32_t TEMPO_PORTAL_SEG = 120;     //? Quantidade de tempo que o portal 
 const uint32_t INTERVALO_ENVIO_MS = 5000LU;
 
 //! ===================================================== ID DESTE AR ======================================================
+
 //? Identificacao deste ar (chave do DynamoDB). Nao e usado para filtrar comandos recebidos.
 //? Util quando este ESP32 publicar telemetria/resposta com o proprio id.
 #define ID_AR "ar01"
 
 //! ================================================= RELOGIOS ===========================================================
+
 #define FUSO_HORARIO "<-03>3"
 #define SERVIDOR_NTP_1 "pool.ntp.org"
 #define SERVIDOR_NTP_2 "time.google.com"
 const time_t TS_MINIMO = 1767225600LL; //? 1.767.225.600 -> 01/01/2026 00:00
 
 //! ================================================ TOPICO GLOBAIS ======================================================
+
 //? A biblioteca so guarda o endereco
 const char *TOPICO_PUB[] = {
-  BASE_TOPICO "/comando", //? indice 0 -> envia os dados
+    BASE_TOPICO "/comando", //? indice 0 -> envia os dados
 };
 
 const char *TOPICO_SUB[] = {
-  BASE_TOPICO "/resposta" //? indice 0 -> recebe o comando
+    BASE_TOPICO "/resposta" //? indice 0 -> recebe o comando
 };
 
 //? Informa a biblioteca sobre onde estao os topicos e suas quantidades
-ConfigTopicos topicos = {TOPICO_PUB, 2, TOPICO_SUB, 1};
+ConfigTopicos topicos = {TOPICO_PUB, 1, TOPICO_SUB, 1};
 
 //! ====================================================== HARDWARE ======================================================
+
 const int PINO_BOOT = 0;
 const uint32_t TEMPO_BOTAO_ABRIR_PORTAL_MS = 3000; //? Quando o botao for apertado por 3s abre o portal
-
 const int pinoBotaoPower = 15;
 const int pinoBotaoTempUp = 16;
 const int pinoBotaoTempDown = 17;
 
 //! ====================================================== CONFIG OBJETOS BOTÃO ===================================================
+
 Botao botaoPower(pinoBotaoPower);
 Botao botaoAumentar(pinoBotaoTempUp);
 Botao botaoDiminuir(pinoBotaoTempDown);
 
 //! ====================================================== JSONDOCUMENT ===================================================
+
 JsonDocument doc;
-bool wifiConectado = false;       //? true enquanto o WiFi esta conectado (atualizado pelos callbacks)
+bool wifiConectado = false; //? true enquanto o WiFi esta conectado (atualizado pelos callbacks)
 
 //! =================== LCD ===================
+
 LiquidCrystal_I2C lcd(0x27, 20, 4);
 
 //! --- Config timer ---
+
 Preferences preferencias;
-int trintaMinutos = 1800; //? 30 minutos
-long contadorTimerAC = trintaMinutos; 
+const int trintaMinutos = 1800; //? 30 minutos
+long contadorTimerAC = trintaMinutos;
 bool modoTimerConfiguravel = false;
 unsigned long tempoInicialCooldownParaConfirmarTimer = 0;
 bool estadoPower = false;
+
 //! ---------------------
 
 void setup()
@@ -95,7 +104,7 @@ void setup()
   botaoPower.iniciar();
 
   preferencias.begin("timer_ac", true);
-  estadoPower = preferencias.getBool("power", false); 
+  estadoPower = preferencias.getBool("power", false);
   contadorTimerAC = preferencias.getLong("contador", trintaMinutos);
   preferencias.end();
 
@@ -110,6 +119,20 @@ void loop()
   botaoAumentar.atualizar();
   botaoDiminuir.atualizar();
 
+  int horas = (contadorTimerAC / 60) / 60;
+  int minutos = (contadorTimerAC / 60) % 60;
+  int segundos = contadorTimerAC % 60;
+
+  if (estadoPower)
+  {
+    lcd.backlight();
+  }
+  else
+  {
+    lcd.clear();
+    lcd.noBacklight();
+  }
+
   if (botaoPower.pressionou())
   {
     contadorTimerAC = trintaMinutos;
@@ -123,7 +146,7 @@ void loop()
     preferencias.end();
   }
 
-  const int tempoEsperaParaConfirmarTimer = 10000;
+  const int tempoEsperaParaConfirmarTimer = 15000;
 
   if (!modoTimerConfiguravel)
   {
@@ -134,6 +157,27 @@ void loop()
   }
   else
   {
+    lcd.setCursor(0, 0);
+    lcd.print("Timer Configuravel");
+    lcd.setCursor(0, 1);
+
+    if (contadorTimerAC >= 2 * trintaMinutos)
+      lcd.print(horas); //? horas
+    else
+      lcd.print("0");
+    lcd.print(":");
+    if (minutos > 0)
+      lcd.print(minutos);
+    else
+      lcd.print("00"); //? minutos
+    lcd.print(":");
+    lcd.print("00"); //? segundos
+    lcd.setCursor(0, 2);
+    lcd.print("Tempo restante:");
+    lcd.setCursor(17, 3);
+    lcd.print(tempoEsperaParaConfirmarTimer / 1000 - (millis() - tempoInicialCooldownParaConfirmarTimer) / 1000);
+    lcd.print("s");
+
     if (botaoAumentar.pressionou())
     {
       contadorTimerAC = contadorTimerAC + trintaMinutos;
@@ -147,6 +191,7 @@ void loop()
     else if (millis() - tempoInicialCooldownParaConfirmarTimer >= tempoEsperaParaConfirmarTimer)
     {
       modoTimerConfiguravel = false;
+      lcd.clear();
     }
   }
 
@@ -155,11 +200,22 @@ void loop()
 
   if (millis() - tempoInicialTimerRodando >= umSegundoTimerAC && estadoPower && !modoTimerConfiguravel)
   {
-    contadorTimerAC --;
+    contadorTimerAC--;
     preferencias.begin("timer_ac", false);
     preferencias.putLong("contador", contadorTimerAC);
     preferencias.end();
     tempoInicialTimerRodando = millis();
+
+    lcd.setCursor(0, 1);
+    lcd.print(horas);
+    lcd.print(":");
+    if (minutos < 10)
+      lcd.print("0");
+    lcd.print(minutos);
+    lcd.print(":");
+    if (segundos < 10)
+      lcd.print("0");
+    lcd.print(segundos);
   }
 
   if (contadorTimerAC <= 0 && estadoPower)
@@ -176,44 +232,34 @@ void loop()
 
 void LigarEDesligar()
 {
-
- doc.clear();
- doc["alternar"] = true;
-
- String mensagemStatus;
- serializeJson(doc, mensagemStatus);
- conectividade.publicar(TOPICO_PUB[0], mensagemStatus);
-
+  doc.clear();
+  doc["alternar"] = true;
+  String mensagemStatus;
+  serializeJson(doc, mensagemStatus);
+  conectividade.publicar(TOPICO_PUB[0], mensagemStatus);
 }
 
 void AumentarTemperatura()
 {
-
- doc.clear();
- doc["aumentar"] = true;
-
- String mensagemAumentar;
- serializeJson(doc, mensagemAumentar);
- conectividade.publicar(TOPICO_PUB[0], mensagemAumentar);
-
+  doc.clear();
+  doc["aumentar"] = true;
+  String mensagemAumentar;
+  serializeJson(doc, mensagemAumentar);
+  conectividade.publicar(TOPICO_PUB[0], mensagemAumentar);
 }
 
 void DiminuirTemperatura()
 {
- doc.clear();
- doc["diminuir"] = true;
-
- String mensagemDiminuir;
- serializeJson(doc, mensagemDiminuir);
- conectividade.publicar(TOPICO_PUB[0], mensagemDiminuir);
-
+  doc.clear();
+  doc["diminuir"] = true;
+  String mensagemDiminuir;
+  serializeJson(doc, mensagemDiminuir);
+  conectividade.publicar(TOPICO_PUB[0], mensagemDiminuir);
 }
-
 
 void aoConectarWiFi()
 {
   wifiConectado = true;
-
   //? Apos conectar o WiFi, sincroniza o horario via NTP
   configTzTime(FUSO_HORARIO, SERVIDOR_NTP_1, SERVIDOR_NTP_2);
 }
@@ -233,10 +279,10 @@ void aoDesconectarMQTT()
   Serial.printf("Broker desconectado - as mensagens vão ser salvas em fila\n\r");
 }
 
-time_t tempoAgora_posix() //pega o tempo atual do posix (timestamp)
+time_t tempoAgora_posix() // pega o tempo atual do posix (timestamp)
 {
   time_t agora = time(nullptr);
-
+  
   if (agora < TS_MINIMO)
     return 0;
 
@@ -250,7 +296,8 @@ void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
   JsonDocument doc;
   DeserializationError erro = deserializeJson(doc, mensagem);
   Serial.println(erro.c_str());
-  if(erro)
+
+  if (erro)
   {
     Serial.println("Erro de deserialização");
     return;
@@ -262,23 +309,12 @@ void aoReceberMensagemMQTT(const char *topico, const String &mensagem)
 void iniciarConexao()
 {
   conectividade.definirPortalAutomatico(true, NOME_PORTAL, SENHA_PORTAL, QNT_FALHAS_ABRIR_PORTAL);
-
-  //? Registrar a funcao chamada todas que o WiFi conecta
   conectividade.registrarCallbackWiFiConectado(aoConectarWiFi);
-
-  //? Resgistra na funcao chamada quando a conexao que existia cai
   conectividade.registrarCallbackWiFiDesconectado(aoDesconectarWiFi);
-
-  //? Resgista a funcao chamada quando o MQTT e conectado
   conectividade.registrarCallbackMQTTConectado(aoConectarMQTT);
-
-  //? Resgista a funcao chamada quando o MQTT e desconectado
   conectividade.registrarCallbackMQTTDesconectado(aoDesconectarMQTT);
-
   conectividade.registrarCallbackMensagem(aoReceberMensagemMQTT);
-
   conectividade.configurarStatus(BASE_TOPICO "/status");
-
   ConfigAWS configuracaoAWS = {BROKER, PORTA_BROKER, CLIENT_ID, CERT_CA, CERT_DISPOSITIVO, CERT_CHAVE};
   conectividade.beginAWS(WIFI_SALVO, {configuracaoAWS}, topicos);
 }
